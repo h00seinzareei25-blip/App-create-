@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import com.yadavar.reminder.MainActivity
 import com.yadavar.reminder.R
@@ -15,19 +17,33 @@ import com.yadavar.reminder.data.Task
 
 object NotificationHelper {
 
-    const val CHANNEL_ID = "task_reminders"
+    fun ensureChannel(context: Context, soundId: String?) {
+        val channelId = SoundHelper.channelIdFor(soundId)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(channelId) != null) return
 
-    fun createChannel(context: Context) {
         val channel = NotificationChannel(
-            CHANNEL_ID,
+            channelId,
             context.getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = context.getString(R.string.notification_channel_desc)
             enableVibration(true)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            when (soundId) {
+                SoundHelper.SILENT -> setSound(null, attrs)
+                else -> setSound(SoundHelper.toUri(soundId), attrs)
+            }
         }
-        context.getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
+    }
+
+    /** Default channel used at app start (system notification sound). */
+    fun createChannel(context: Context) {
+        ensureChannel(context, SoundHelper.DEFAULT)
     }
 
     fun showTaskNotification(context: Context, task: Task) {
@@ -36,6 +52,9 @@ object NotificationHelper {
         ) {
             return
         }
+
+        ensureChannel(context, task.soundUri)
+        val channelId = SoundHelper.channelIdFor(task.soundUri)
 
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -47,7 +66,7 @@ object NotificationHelper {
         )
 
         val text = task.note.ifBlank { context.getString(R.string.notification_default_text) }
-        val notification = Notification.Builder(context, CHANNEL_ID)
+        val builder = Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(task.title)
             .setContentText(text)
@@ -55,9 +74,14 @@ object NotificationHelper {
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
-            .build()
+
+        // Also set per-notification sound for devices that honor it.
+        when (task.soundUri) {
+            SoundHelper.SILENT -> builder.setSound(null as Uri?)
+            else -> builder.setSound(SoundHelper.toUri(task.soundUri))
+        }
 
         context.getSystemService(NotificationManager::class.java)
-            .notify(task.id.toInt(), notification)
+            .notify(task.id.toInt(), builder.build())
     }
 }

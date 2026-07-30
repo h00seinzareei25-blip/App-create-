@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.yadavar.reminder.data.Task
+import com.yadavar.reminder.util.JalaliCalendar
 import java.util.Calendar
 
 object ReminderScheduler {
@@ -13,11 +14,15 @@ object ReminderScheduler {
     const val EXTRA_TASK_ID = "task_id"
 
     fun schedule(context: Context, task: Task) {
-        if (!task.enabled || task.daysOfWeek == 0) {
+        if (!task.enabled) {
             cancel(context, task.id)
             return
         }
-        val triggerAt = nextTriggerTime(task) ?: return
+        val triggerAt = nextTriggerTime(task)
+        if (triggerAt == null) {
+            cancel(context, task.id)
+            return
+        }
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         val pi = pendingIntent(context, task.id)
 
@@ -26,7 +31,6 @@ object ReminderScheduler {
         if (canExact) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         } else {
-            // Fall back to a short window when exact alarms are not permitted.
             alarmManager.setWindow(AlarmManager.RTC_WAKEUP, triggerAt, 10 * 60_000L, pi)
         }
     }
@@ -41,12 +45,13 @@ object ReminderScheduler {
         tasks.forEach { schedule(context, it) }
     }
 
-    /**
-     * Next epoch-millis this task should fire, or null if no day is enabled.
-     * Task day index: 0 = Saturday ... 6 = Friday; Calendar.DAY_OF_WEEK maps
-     * to it via `dayOfWeek % 7` (SATURDAY=7 -> 0, SUNDAY=1 -> 1, ...).
-     */
     fun nextTriggerTime(task: Task, now: Calendar = Calendar.getInstance()): Long? {
+        if (task.isOneShot) {
+            val date = task.jalaliDateOrNull() ?: return null
+            val millis = JalaliCalendar.toEpochMillis(date, task.hour, task.minute) ?: return null
+            return millis.takeIf { it > now.timeInMillis }
+        }
+
         if (task.daysOfWeek == 0) return null
         val candidate = (now.clone() as Calendar).apply {
             set(Calendar.HOUR_OF_DAY, task.hour)

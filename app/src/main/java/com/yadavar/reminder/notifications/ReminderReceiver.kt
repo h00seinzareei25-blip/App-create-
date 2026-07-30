@@ -16,11 +16,17 @@ class ReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val task = AppDatabase.get(context).taskDao().getById(taskId)
+                val dao = AppDatabase.get(context).taskDao()
+                val task = dao.getById(taskId)
                 if (task != null && task.enabled) {
                     NotificationHelper.showTaskNotification(context, task)
-                    // Chain the next occurrence (repeating daily/weekly).
-                    ReminderScheduler.schedule(context, task)
+                    if (task.isOneShot) {
+                        // One-shot: disable after firing so it stays in the list as done.
+                        dao.update(task.copy(enabled = false))
+                        ReminderScheduler.cancel(context, task.id)
+                    } else {
+                        ReminderScheduler.schedule(context, task)
+                    }
                 }
             } finally {
                 pendingResult.finish()

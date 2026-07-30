@@ -10,16 +10,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -33,6 +38,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,16 +50,20 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yadavar.reminder.TaskViewModel
 import com.yadavar.reminder.data.Task
+import com.yadavar.reminder.notifications.SoundHelper
+import com.yadavar.reminder.util.JalaliCalendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,7 +154,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
         Text("هنوز کاری ثبت نکرده‌ای", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "با دکمه «کار جدید» اولین یادآور روزانه‌ات را بساز",
+            "با دکمه «کار جدید» اولین یادآور را بساز\nتکرار هفتگی یا یک تاریخ شمسی خاص",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -157,6 +169,7 @@ private fun TaskCard(
     onDelete: () -> Unit,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(
@@ -195,8 +208,15 @@ private fun TaskCard(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.width(12.dp))
+                Icon(
+                    if (task.isOneShot) Icons.Default.CalendarMonth else Icons.Default.Alarm,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    daysSummary(task),
+                    scheduleSummary(task),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -209,12 +229,27 @@ private fun TaskCard(
                     )
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.MusicNote,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    SoundHelper.resolveTitle(context, task.soundUri),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
-private fun daysSummary(task: Task): String = when (task.daysOfWeek) {
-    Task.ALL_DAYS -> "هر روز"
+private fun scheduleSummary(task: Task): String = when {
+    task.isOneShot -> task.jalaliDateOrNull()?.formatLong() ?: "تاریخ نامشخص"
+    task.daysOfWeek == Task.ALL_DAYS -> "هر روز"
     else -> Task.DAY_LABELS
         .filterIndexed { index, _ -> task.isDayEnabled(index) }
         .joinToString("، ")
@@ -227,20 +262,38 @@ private fun TaskEditDialog(
     onDismiss: () -> Unit,
     onSave: (Task) -> Unit
 ) {
+    val today = remember { JalaliCalendar.today() }
     var title by remember { mutableStateOf(task?.title ?: "") }
     var note by remember { mutableStateOf(task?.note ?: "") }
-    var days by remember { mutableStateOf(task?.daysOfWeek ?: Task.ALL_DAYS) }
+    var isOneShot by remember { mutableStateOf(task?.isOneShot ?: false) }
+    var days by remember { mutableIntStateOf(task?.daysOfWeek ?: Task.ALL_DAYS) }
+    var jalaliDate by remember {
+        mutableStateOf(
+            task?.jalaliDateOrNull() ?: today
+        )
+    }
+    var soundId by remember { mutableStateOf(task?.soundUri) }
     val timeState = rememberTimePickerState(
         initialHour = task?.hour ?: 8,
         initialMinute = task?.minute ?: 0,
         is24Hour = true
     )
 
+    val canSave = title.isNotBlank() && (
+        if (isOneShot) jalaliDate.day > 0
+        else days != 0
+        )
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (task == null) "کار جدید" else "ویرایش کار") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -254,30 +307,65 @@ private fun TaskEditDialog(
                     label = { Text("توضیح (اختیاری)") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("روزهای هفته", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Task.DAY_LABELS.forEachIndexed { index, label ->
-                        val selected = days and (1 shl index) != 0
-                        FilterChip(
-                            selected = selected,
-                            onClick = { days = days xor (1 shl index) },
-                            label = { Text(label) },
-                            modifier = Modifier.weight(1f)
-                        )
+
+                Text("نوع یادآوری", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !isOneShot,
+                        onClick = { isOneShot = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                    ) { Text("تکرار هفتگی") }
+                    SegmentedButton(
+                        selected = isOneShot,
+                        onClick = { isOneShot = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                    ) { Text("تاریخ شمسی") }
+                }
+
+                if (isOneShot) {
+                    Text("انتخاب روز در تقویم شمسی", style = MaterialTheme.typography.labelLarge)
+                    JalaliDatePicker(
+                        selected = jalaliDate,
+                        onSelected = { jalaliDate = it }
+                    )
+                    Text(
+                        "تاریخ انتخاب‌شده: ${jalaliDate.formatLong()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Text("روزهای هفته", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Task.DAY_LABELS.forEachIndexed { index, label ->
+                            val selected = days and (1 shl index) != 0
+                            FilterChip(
+                                selected = selected,
+                                onClick = { days = days xor (1 shl index) },
+                                label = { Text(label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
+
                 Text("ساعت یادآوری", style = MaterialTheme.typography.labelLarge)
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TimePicker(state = timeState)
                 }
+
+                Text("صدای یادآوری", style = MaterialTheme.typography.labelLarge)
+                SoundPickerButton(
+                    soundId = soundId,
+                    onSoundSelected = { soundId = it }
+                )
             }
         },
         confirmButton = {
             TextButton(
-                enabled = title.isNotBlank() && days != 0,
+                enabled = canSave,
                 onClick = {
                     onSave(
                         Task(
@@ -286,7 +374,12 @@ private fun TaskEditDialog(
                             note = note.trim(),
                             hour = timeState.hour,
                             minute = timeState.minute,
-                            daysOfWeek = days,
+                            daysOfWeek = if (isOneShot) 0 else days,
+                            isOneShot = isOneShot,
+                            jalaliYear = if (isOneShot) jalaliDate.year else 0,
+                            jalaliMonth = if (isOneShot) jalaliDate.month else 0,
+                            jalaliDay = if (isOneShot) jalaliDate.day else 0,
+                            soundUri = soundId,
                             enabled = task?.enabled ?: true,
                             createdAt = task?.createdAt ?: System.currentTimeMillis()
                         )
