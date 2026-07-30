@@ -22,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
@@ -154,7 +156,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
         Text("هنوز کاری ثبت نکرده‌ای", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "با دکمه «کار جدید» اولین یادآور را بساز\nتکرار هفتگی یا یک تاریخ شمسی خاص",
+            "با دکمه «کار جدید» اولین یادآور را بساز\nهفتگی، هر ماه، یا یک تاریخ شمسی خاص",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -209,7 +211,8 @@ private fun TaskCard(
                 )
                 Spacer(Modifier.width(12.dp))
                 Icon(
-                    if (task.isOneShot) Icons.Default.CalendarMonth else Icons.Default.Alarm,
+                    if (task.resolvedMode() != Task.REPEAT_WEEKLY) Icons.Default.CalendarMonth
+                    else Icons.Default.Alarm,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -247,15 +250,18 @@ private fun TaskCard(
     }
 }
 
-private fun scheduleSummary(task: Task): String = when {
-    task.isOneShot -> task.jalaliDateOrNull()?.formatLong() ?: "تاریخ نامشخص"
-    task.daysOfWeek == Task.ALL_DAYS -> "هر روز"
-    else -> Task.DAY_LABELS
-        .filterIndexed { index, _ -> task.isDayEnabled(index) }
-        .joinToString("، ")
+private fun scheduleSummary(task: Task): String = when (task.resolvedMode()) {
+    Task.REPEAT_ONCE -> task.jalaliDateOrNull()?.formatLong() ?: "تاریخ نامشخص"
+    Task.REPEAT_MONTHLY -> "روز ${task.dayOfMonth} هر ماه"
+    else -> when (task.daysOfWeek) {
+        Task.ALL_DAYS -> "هر روز"
+        else -> Task.DAY_LABELS
+            .filterIndexed { index, _ -> task.isDayEnabled(index) }
+            .joinToString("، ")
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TaskEditDialog(
     task: Task?,
@@ -265,12 +271,18 @@ private fun TaskEditDialog(
     val today = remember { JalaliCalendar.today() }
     var title by remember { mutableStateOf(task?.title ?: "") }
     var note by remember { mutableStateOf(task?.note ?: "") }
-    var isOneShot by remember { mutableStateOf(task?.isOneShot ?: false) }
+    var mode by remember { mutableIntStateOf(task?.resolvedMode() ?: Task.REPEAT_WEEKLY) }
     var days by remember { mutableIntStateOf(task?.daysOfWeek ?: Task.ALL_DAYS) }
-    var jalaliDate by remember {
-        mutableStateOf(
-            task?.jalaliDateOrNull() ?: today
+    var dayOfMonth by remember {
+        mutableIntStateOf(
+            when {
+                task?.resolvedMode() == Task.REPEAT_MONTHLY -> task.dayOfMonth.coerceIn(1, 31)
+                else -> today.day.coerceIn(1, 31)
+            }
         )
+    }
+    var jalaliDate by remember {
+        mutableStateOf(task?.jalaliDateOrNull() ?: today)
     }
     var soundId by remember { mutableStateOf(task?.soundUri) }
     val timeState = rememberTimePickerState(
@@ -279,10 +291,11 @@ private fun TaskEditDialog(
         is24Hour = true
     )
 
-    val canSave = title.isNotBlank() && (
-        if (isOneShot) jalaliDate.day > 0
-        else days != 0
-        )
+    val canSave = title.isNotBlank() && when (mode) {
+        Task.REPEAT_ONCE -> jalaliDate.day > 0
+        Task.REPEAT_MONTHLY -> dayOfMonth in 1..31
+        else -> days != 0
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -311,42 +324,78 @@ private fun TaskEditDialog(
                 Text("نوع یادآوری", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
-                        selected = !isOneShot,
-                        onClick = { isOneShot = false },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                    ) { Text("تکرار هفتگی") }
+                        selected = mode == Task.REPEAT_WEEKLY,
+                        onClick = { mode = Task.REPEAT_WEEKLY },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
+                    ) { Text("هفتگی") }
                     SegmentedButton(
-                        selected = isOneShot,
-                        onClick = { isOneShot = true },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                    ) { Text("تاریخ شمسی") }
+                        selected = mode == Task.REPEAT_MONTHLY,
+                        onClick = { mode = Task.REPEAT_MONTHLY },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
+                    ) { Text("هر ماه") }
+                    SegmentedButton(
+                        selected = mode == Task.REPEAT_ONCE,
+                        onClick = { mode = Task.REPEAT_ONCE },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
+                    ) { Text("یک‌بار") }
                 }
 
-                if (isOneShot) {
-                    Text("انتخاب روز در تقویم شمسی", style = MaterialTheme.typography.labelLarge)
-                    JalaliDatePicker(
-                        selected = jalaliDate,
-                        onSelected = { jalaliDate = it }
-                    )
-                    Text(
-                        "تاریخ انتخاب‌شده: ${jalaliDate.formatLong()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                } else {
-                    Text("روزهای هفته", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Task.DAY_LABELS.forEachIndexed { index, label ->
-                            val selected = days and (1 shl index) != 0
-                            FilterChip(
-                                selected = selected,
-                                onClick = { days = days xor (1 shl index) },
-                                label = { Text(label) },
-                                modifier = Modifier.weight(1f)
-                            )
+                when (mode) {
+                    Task.REPEAT_ONCE -> {
+                        Text("انتخاب روز در تقویم شمسی", style = MaterialTheme.typography.labelLarge)
+                        JalaliDatePicker(
+                            selected = jalaliDate,
+                            onSelected = { jalaliDate = it }
+                        )
+                        Text(
+                            "تاریخ انتخاب‌شده: ${jalaliDate.formatLong()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Task.REPEAT_MONTHLY -> {
+                        Text(
+                            "روز ماه (تقویم شمسی)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            "مثلاً ۲۰ = روز بیستم هر ماه شمسی",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            (1..31).forEach { day ->
+                                FilterChip(
+                                    selected = dayOfMonth == day,
+                                    onClick = { dayOfMonth = day },
+                                    label = { Text("$day") }
+                                )
+                            }
+                        }
+                        Text(
+                            "یادآوری: روز $dayOfMonth هر ماه",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    else -> {
+                        Text("روزهای هفته", style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Task.DAY_LABELS.forEachIndexed { index, label ->
+                                val selected = days and (1 shl index) != 0
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { days = days xor (1 shl index) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
@@ -374,11 +423,13 @@ private fun TaskEditDialog(
                             note = note.trim(),
                             hour = timeState.hour,
                             minute = timeState.minute,
-                            daysOfWeek = if (isOneShot) 0 else days,
-                            isOneShot = isOneShot,
-                            jalaliYear = if (isOneShot) jalaliDate.year else 0,
-                            jalaliMonth = if (isOneShot) jalaliDate.month else 0,
-                            jalaliDay = if (isOneShot) jalaliDate.day else 0,
+                            daysOfWeek = if (mode == Task.REPEAT_WEEKLY) days else 0,
+                            isOneShot = mode == Task.REPEAT_ONCE,
+                            jalaliYear = if (mode == Task.REPEAT_ONCE) jalaliDate.year else 0,
+                            jalaliMonth = if (mode == Task.REPEAT_ONCE) jalaliDate.month else 0,
+                            jalaliDay = if (mode == Task.REPEAT_ONCE) jalaliDate.day else 0,
+                            repeatMode = mode,
+                            dayOfMonth = if (mode == Task.REPEAT_MONTHLY) dayOfMonth else 1,
                             soundUri = soundId,
                             enabled = task?.enabled ?: true,
                             createdAt = task?.createdAt ?: System.currentTimeMillis()

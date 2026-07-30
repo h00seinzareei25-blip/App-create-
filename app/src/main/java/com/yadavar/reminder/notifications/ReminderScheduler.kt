@@ -8,6 +8,7 @@ import android.os.Build
 import com.yadavar.reminder.data.Task
 import com.yadavar.reminder.util.JalaliCalendar
 import java.util.Calendar
+import kotlin.math.min
 
 object ReminderScheduler {
 
@@ -46,12 +47,18 @@ object ReminderScheduler {
     }
 
     fun nextTriggerTime(task: Task, now: Calendar = Calendar.getInstance()): Long? {
-        if (task.isOneShot) {
-            val date = task.jalaliDateOrNull() ?: return null
-            val millis = JalaliCalendar.toEpochMillis(date, task.hour, task.minute) ?: return null
-            return millis.takeIf { it > now.timeInMillis }
+        return when (task.resolvedMode()) {
+            Task.REPEAT_ONCE -> {
+                val date = task.jalaliDateOrNull() ?: return null
+                val millis = JalaliCalendar.toEpochMillis(date, task.hour, task.minute) ?: return null
+                millis.takeIf { it > now.timeInMillis }
+            }
+            Task.REPEAT_MONTHLY -> nextMonthlyTrigger(task.dayOfMonth, task.hour, task.minute, now)
+            else -> nextWeeklyTrigger(task, now)
         }
+    }
 
+    private fun nextWeeklyTrigger(task: Task, now: Calendar): Long? {
         if (task.daysOfWeek == 0) return null
         val candidate = (now.clone() as Calendar).apply {
             set(Calendar.HOUR_OF_DAY, task.hour)
@@ -65,6 +72,37 @@ object ReminderScheduler {
                 return candidate.timeInMillis
             }
             candidate.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return null
+    }
+
+    /**
+     * Next fire on [dayOfMonth] of a Jalali month (clamped when the month is shorter).
+     */
+    fun nextMonthlyTrigger(
+        dayOfMonth: Int,
+        hour: Int,
+        minute: Int,
+        now: Calendar = Calendar.getInstance()
+    ): Long? {
+        if (dayOfMonth !in 1..31) return null
+        var year = JalaliCalendar.today().year
+        var month = JalaliCalendar.today().month
+        repeat(14) {
+            val dim = JalaliCalendar.daysInMonth(year, month)
+            val day = min(dayOfMonth, dim)
+            val millis = JalaliCalendar.toEpochMillis(
+                JalaliCalendar.Date(year, month, day),
+                hour,
+                minute
+            )
+            if (millis != null && millis > now.timeInMillis) return millis
+            if (month == 12) {
+                month = 1
+                year++
+            } else {
+                month++
+            }
         }
         return null
     }

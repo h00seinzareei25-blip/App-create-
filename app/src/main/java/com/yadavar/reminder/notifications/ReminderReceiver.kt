@@ -20,11 +20,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 val task = dao.getById(taskId)
                 if (task != null && task.enabled) {
                     NotificationHelper.showTaskNotification(context, task)
-                    if (task.isOneShot) {
+                    if (task.resolvedMode() == com.yadavar.reminder.data.Task.REPEAT_ONCE) {
                         // One-shot: disable after firing so it stays in the list as done.
                         dao.update(task.copy(enabled = false))
                         ReminderScheduler.cancel(context, task.id)
                     } else {
+                        // Weekly / monthly: chain the next occurrence.
                         ReminderScheduler.schedule(context, task)
                     }
                 }
