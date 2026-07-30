@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">یادآور من</string>
+    <string name="notification_channel_name">یادآوری کارها</string>
+    <string name="notification_channel_desc">اعلان‌های یادآوری کارهای روزانه</string>
+    <string name="action_done">انجام شد</string>
+    <string name="notification_default_text">وقت انجام این کار رسیده است</string>
+</resources>
